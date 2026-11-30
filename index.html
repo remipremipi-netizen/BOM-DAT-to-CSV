@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BOM + DAT → CSV cho Yamaha YSM20</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#f5f5f2;--panel:#fff;--ink:#1d2327;--mute:#5d676e;--line:#d5d9db;--acc:#0b6b5c;--acc-ink:#fff;--warn:#9a5b00;--err:#b3261e}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15191b;--panel:#1d2326;--ink:#e7ecee;--mute:#9aa6ac;--line:#33403f;--acc:#3fb8a2;--acc-ink:#07201b;--warn:#e0a84a;--err:#ff8f86}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,-apple-system,Arial,sans-serif;padding:24px 16px 48px}
+main{max-width:760px;margin:0 auto}
+h1{font-size:22px;margin:0 0 4px}
+p.sub{margin:0 0 20px;color:var(--mute)}
+.drops{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:560px){.drops{grid-template-columns:1fr}}
+.drop{background:var(--panel);border:2px dashed var(--line);border-radius:6px;padding:18px 14px;text-align:center;cursor:pointer;min-height:112px;display:flex;flex-direction:column;justify-content:center;gap:4px}
+.drop:hover,.drop.over,.drop:focus-visible{border-color:var(--acc);outline:none}
+.drop.ok{border-style:solid;border-color:var(--acc)}
+.drop b{font-size:15px}
+.drop span{color:var(--mute);font-size:13px;word-break:break-all}
+.drop input{display:none}
+button{font:inherit;background:var(--acc);color:var(--acc-ink);border:0;border-radius:5px;padding:9px 16px;cursor:pointer;font-weight:600}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}
+section{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px 16px;margin-top:14px}
+section h2{font-size:15px;margin:0 0 8px}
+table{border-collapse:collapse;width:100%}
+td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.msg{color:var(--warn)}.msg.err{color:var(--err)}
+.wrap{overflow-x:auto}
+code{font-family:Consolas,monospace;font-size:13px}
+details summary{cursor:pointer;color:var(--mute)}
+.opts{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center;font-size:14px}
+.opts select,.opts input{font:inherit;padding:5px 7px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);width:100%}
+</style>
+</head>
+<body>
+<main>
+<h1>BOM + DAT → CSV</h1>
+<p class="sub">Thả file BOM (.xlsx) và file tọa độ (.dat) vào đây. Công cụ xuất CSV 5 cột <code>ref,x,y,r,part</code> cho mặt Top và Bottom.</p>
+
+<div class="drops">
+  <label class="drop" id="dropBom" tabindex="0"><b>File BOM</b><span id="nameBom">Thả file .xlsx hoặc bấm để chọn</span><input type="file" id="fBom" accept=".xlsx,.xls,.csv"></label>
+  <label class="drop" id="dropDat" tabindex="0"><b>File tọa độ</b><span id="nameDat">Thả file .dat, .csv hoặc .xlsx, hoặc bấm để chọn</span><input type="file" id="fDat" accept=".dat,.txt,.csv,.xlsx,.xlsm"></label>
+</div>
+
+<section>
+  <h2>Chọn block</h2>
+  <div class="opts">
+    <label for="blk">Lấy tọa độ của</label><select id="blk" disabled><option value="0">Chưa có file .dat</option></select>
+    <label for="bmode">Cách đánh số block</label><select id="bmode"><option value="pos" selected>Theo vị trí X, Y</option><option value="board">Theo tên board (board1, board2...)</option></select>
+    <label for="dirTop">Mặt Top: block 1 nằm ở</label><select id="dirTop"><option value="left" selected>Bên trái (X nhỏ nhất)</option><option value="right">Bên phải (X lớn nhất)</option></select>
+    <label for="dirBot">Mặt Bottom: block 1 nằm ở</label><select id="dirBot"><option value="left">Bên trái (X lớn nhất khi bỏ dấu âm)</option><option value="right" selected>Bên phải (X nhỏ nhất khi bỏ dấu âm)</option></select>
+    <label for="negBot">Tọa độ X mặt Bottom</label><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="negBot" checked style="width:auto"> Đổi thành số âm</label>
+  </div>
+  <p id="blkInfo" style="margin:8px 0 0;color:var(--mute);font-size:13px"></p>
+</section>
+
+<section>
+  <h2>Tùy chỉnh file tọa độ dạng CSV (chữ cột Excel)</h2>
+  <div class="opts" style="grid-template-columns:auto 130px auto 130px auto 130px">
+    <label for="ccRef">Cột ref</label><input id="ccRef" value="" placeholder="tự động">
+    <label for="ccSide">Cột mặt (side)</label><input id="ccSide" value="" placeholder="tự động">
+    <label for="ccR">Cột góc xoay</label><input id="ccR" value="" placeholder="tự động">
+    <label for="ccX">Cột X</label><input id="ccX" value="" placeholder="tự động">
+    <label for="ccY">Cột Y</label><input id="ccY" value="" placeholder="tự động">
+    <label for="ccPart">Cột Part Name</label><input id="ccPart" value="" placeholder="tự động">
+    <span></span><span></span>
+    <label for="ccTop">Giá trị mặt TOP</label><input id="ccTop" value="A Side|A_SIDE|Top|T">
+    <label for="ccBot">Giá trị mặt BOTTOM</label><input id="ccBot" value="B Side|B_SIDE|Bottom|B">
+  </div>
+  <p style="margin:8px 0 0;color:var(--mute);font-size:13px">Để trống chữ cột = tự nhận dạng theo tên cột (Ref-Des, リファレンス, X, Y...). Nhập chữ cột (B, G...) để ép dùng cột đó. Nhiều giá trị cho một mặt: ngăn cách bằng |. File tự đọc lại khi bạn đổi.</p>
+</section>
+
+<section>
+  <h2>Ref không có trong BOM (vd: test point TP, FCTP)</h2>
+  <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="unl" style="width:auto"> Lấy cả ref không có trong BOM (part = cột Part Name)</label>
+  <div class="opts" style="margin-top:8px"><label for="unlf">Lọc Part Name (regex, trống = lấy hết)</label><input id="unlf" value="^(?!ART)"></div>
+  <p style="margin:8px 0 0;color:var(--mute);font-size:13px">Mặc định bỏ các mark ART-... (khung số, logo...). Cần tick khi muốn lấy tọa độ test point.</p>
+</section>
+
+<section>
+  <h2>Lấy nhóm lắp (Installation Position)</h2>
+  <div style="display:flex;flex-wrap:wrap;gap:8px 24px;font-size:15px">
+    <label><input type="radio" name="grp" value="SMT" checked> Lấy hết SMT</label>
+    <label><input type="radio" name="grp" value="AI"> Lấy hết AI</label>
+    <label><input type="radio" name="grp" value="SMT,AI"> SMT + AI</label>
+  </div>
+</section>
+
+<section>
+  <details>
+    <summary>Tùy chỉnh cột và bộ lọc</summary>
+    <div class="opts" style="margin-top:10px">
+      <label for="cRef">Cột tên linh kiện (BOM)</label><input id="cRef" value="Installation Point">
+      <label for="cPart">Cột mã part (BOM)</label><input id="cPart" value="Component">
+      <label for="cAlt">Cột Main/Sub (tên hoặc chữ cột)</label><input id="cAlt" value="J">
+      <label for="cPos">Cột vị trí lắp (BOM)</label><input id="cPos" value="Installation Position">
+      <label for="strip">Bỏ đuôi mã part (regex)</label><input id="strip" value=":[A-Za-z]{1,2}\d+$">
+      <label for="sideTop">Mã mặt Top / Bottom (.dat)</label><div style="display:flex;gap:8px"><input id="sideTop" value="01"><input id="sideBot" value="02"></div>
+    </div>
+  </details>
+</section>
+
+<div class="bar">
+  <button id="go" disabled>Tạo CSV</button>
+  <button id="dlTop" class="ghost" disabled>Tải Top</button>
+  <button id="dlBot" class="ghost" disabled>Tải Bottom</button>
+  <button id="dlSplit" class="ghost" disabled>Tải BOM đã tách ref</button>
+  <button id="dlOther" class="ghost" disabled>Tải file chưa rõ mặt (SMT / AI)</button>
+  <button id="dlSkip" class="ghost" disabled>Tải danh sách bị loại</button>
+</div>
+
+<div id="out"></div>
+</main>
+
+<script>
+(function(){
+  var bomRows=null, datRows=null, result=null;
+  var $=function(i){return document.getElementById(i)};
+
+  function setup(dropId,inputId,nameId,handler){
+    var d=$(dropId), inp=$(inputId);
+    ['dragenter','dragover'].forEach(function(e){d.addEventListener(e,function(ev){ev.preventDefault();d.classList.add('over')})});
+    ['dragleave','drop'].forEach(function(e){d.addEventListener(e,function(ev){ev.preventDefault();d.classList.remove('over')})});
+    d.addEventListener('drop',function(ev){if(ev.dataTransfer.files[0])handler(ev.dataTransfer.files[0])});
+    inp.addEventListener('change',function(){if(inp.files[0])handler(inp.files[0])});
+    d.addEventListener('keydown',function(ev){if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();inp.click()}});
+  }
+  function mark(dropId,nameId,file){$(dropId).classList.add('ok');$(nameId).textContent=file.name}
+  function refresh(){$('go').disabled=!(bomRows&&datRows);$('dlSplit').disabled=!bomRows}
+  function say(html,cls){$('out').innerHTML='<section><p class="msg '+(cls||'')+'">'+html+'</p></section>'}
+
+  function selectedPositions(){
+    return document.querySelector('input[name="grp"]:checked').value.split(',');
+  }
+
+  setup('dropBom','fBom','nameBom',function(f){
+    if(typeof XLSX==='undefined'){say('Chưa tải được thư viện đọc Excel. Hãy kết nối internet rồi mở lại trang.','err');return}
+    var r=new FileReader();
+    r.onload=function(e){
+      try{
+        var wb=XLSX.read(e.target.result,{type:'array'});
+        bomRows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:'',raw:false});
+        mark('dropBom','nameBom',f);refresh();
+      }catch(x){say('Không đọc được file BOM: '+x.message,'err')}
+    };
+    r.readAsArrayBuffer(f);
+  });
+  setup('dropDat','fDat','nameDat',function(f){
+    var r=new FileReader();
+    if(/\.(xlsx|xlsm)$/i.test(f.name)){
+      if(typeof XLSX==='undefined'){say('Chưa tải được thư viện đọc Excel. Hãy kết nối internet rồi mở lại trang.','err');return}
+      r.onload=function(e){
+        try{
+          var wb=XLSX.read(e.target.result,{type:'array'}),parts=[];
+          wb.SheetNames.forEach(function(n){
+            var c=XLSX.utils.sheet_to_csv(wb.Sheets[n],{FS:',',blankrows:false});
+            if(!/<<.*>>/.test(c))c='<< '+n+' >>\n'+c;
+            parts.push(c);
+          });
+          datText=parts.join('\n');datFile=f;applyDat();
+        }catch(x){say('Không đọc được file tọa độ .xlsx: '+x.message,'err')}
+      };
+      r.readAsArrayBuffer(f);
+      return;
+    }
+    if(/\.xls$/i.test(f.name)){say('Chưa đọc được file .xls đời cũ. Hãy lưu lại thành .xlsx hoặc .csv rồi chọn lại.','err');return}
+    r.onload=function(e){datText=e.target.result;datFile=f;applyDat()};
+    r.readAsText(f,'shift_jis');
+  });
+
+  function splitCsvLine(l){
+    var out=[],cur='',q=false;
+    for(var i=0;i<l.length;i++){var ch=l[i];
+      if(q){if(ch==='"'){if(l[i+1]==='"'){cur+='"';i++}else q=false}else cur+=ch}
+      else if(ch==='"')q=true; else if(ch===','){out.push(cur);cur=''} else cur+=ch;}
+    out.push(cur);return out;
+  }
+  var ALIASES={
+    ref:['refdes','refdesignator','reference','referencedesignator','designator','ref','symbol','リファレンス'],
+    side:['placeside','side','配置面','layer','面'],
+    r:['absoluteangle','angle','rotation','rot','theta','角度'],
+    x:['xcoordinates','xcoordinate','xcoord','x座標','x','centerx','midx','posx','locationx','pntx'],
+    y:['ycoordinates','ycoordinate','ycoord','y座標','y','centery','midy','posy','locationy','pnty'],
+    part:['partname','パート名','パーツ名','partnumber','partno','part','comment','value']
+  };
+  var DEFLET={ref:'B',side:'G',r:'H',x:'I',y:'J',part:'C'};
+  function norm(v){return String(v).toLowerCase().replace(/[\s_\-./()（）:：]+/g,'')}
+  function letterIdx(v){
+    v=String(v||'').trim().toUpperCase();
+    if(!/^[A-Z]{1,2}$/.test(v))return -1;
+    var n=0;v.split('').forEach(function(ch){n=n*26+ch.charCodeAt(0)-64});return n-1;
+  }
+  function detectHeader(c){
+    var f={};
+    c.forEach(function(cell,k){
+      var n=norm(cell);if(!n)return;
+      Object.keys(ALIASES).forEach(function(fld){if(f[fld]===undefined&&ALIASES[fld].indexOf(n)>=0&&!f._used){f[fld]=k}});
+    });
+    return (f.ref!==undefined&&f.x!==undefined&&f.y!==undefined)?f:null;
+  }
+  function valSet(id){var o={};$(id).value.split('|').forEach(function(x){x=norm(x);if(x)o[x]=1});return o}
+  function parseParts(txt){
+    var rows=[],sec='',auto={};
+    var inputs={ref:'ccRef',side:'ccSide',r:'ccR',x:'ccX',y:'ccY',part:'ccPart'};
+    var tv=valSet('ccTop'),bv=valSet('ccBot');
+    txt.split(/\r?\n/).forEach(function(line){
+      var m=line.match(/^\s*<<\s*(.*?)\s*>>/);
+      if(m){sec=m[1];return}
+      if(!line.trim())return;
+      var c=splitCsvLine(line);
+      var hd=detectHeader(c);
+      if(hd){auto=hd;return}
+      if(/^panel/i.test(sec))return;
+      var idx={},mx=0,noSide=false,hasAuto=Object.keys(auto).length>0;
+      Object.keys(inputs).forEach(function(f){
+        var u=letterIdx($(inputs[f]).value);
+        if(u>=0)idx[f]=u;
+        else if(auto[f]!==undefined)idx[f]=auto[f];
+        else if(hasAuto&&(f==='side'||f==='part'||f==='r')){idx[f]=-1;if(f==='side')noSide=true}
+        else idx[f]=letterIdx(DEFLET[f]);
+        if(idx[f]>mx)mx=idx[f];
+      });
+      if(c.length<=mx)return;
+      if(isNaN(parseFloat(c[idx.x]))||isNaN(parseFloat(c[idx.y])))return;
+      var side;
+      if(noSide)side='?';
+      else{var sv=norm(c[idx.side]);side=tv[sv]?'01':(bv[sv]?'02':null)}
+      if(!side)return;
+      var gv=function(f){return idx[f]<0?'':(c[idx[f]]||'')};
+      var cl=function(v){v=String(v).trim();var d=v.split('.')[1];return (d&&d.length>6&&!/e/i.test(v))?String(parseFloat(parseFloat(v).toFixed(4))):v};
+      rows.push({ref:c[idx.ref].trim(),side:side,side0:side,sideKnown:!noSide,x:cl(c[idx.x]),y:cl(c[idx.y]),r:cl(gv('r'))||'0',board:sec,part:gv('part').trim()});
+    });
+    return rows;
+  }
+  var datText=null,datFile=null;
+  function applyDat(){
+    if(datText===null)return;
+    var txt=datText,rows=[],isCsv=/Ref-Des/.test(txt);
+    if(isCsv||/\.(csv|xlsx|xlsm)$/i.test(datFile.name))rows=parseParts(txt);
+    if(!rows.length&&!isCsv){
+      txt.split(/\r?\n/).forEach(function(l){
+        var p=l.trim().split(/[\s,]+/);
+        if(p.length===5&&!isNaN(parseFloat(p[2]))&&!isNaN(parseFloat(p[3])))rows.push({ref:p[0],side:p[1],x:p[2],y:p[3],r:p[4],board:''});
+      });
+    }
+    if(!rows.length){datRows=null;refresh();say('Không có dòng tọa độ nào khớp. Với file .csv hãy kiểm tra chữ cột và giá trị mặt (TOP/BOTTOM) trong mục “Tùy chỉnh file tọa độ dạng CSV”. File .dat cần 5 cột: ref, mặt, x, y, góc.','err');return}
+    datRows=rows;mark('dropDat','nameDat',datFile);setupBlocks();refresh();
+    var tn=rows.filter(function(r){return r.side==='01'}).length,bn=rows.filter(function(r){return r.side==='02'}).length,un=rows.length-tn-bn;
+    $('out').innerHTML='<section><p>Đã đọc '+rows.length+' dòng tọa độ (Top '+tn+', Bottom '+bn+(un?', chưa rõ mặt '+un+' - sẽ nhận mặt từ BOM':'')+').</p></section>';
+  }
+  ['ccRef','ccSide','ccR','ccX','ccY','ccPart','ccTop','ccBot'].forEach(function(id){$(id).addEventListener('input',applyDat);$(id).addEventListener('change',applyDat)});
+  function setupBlocks(){
+    var cnt={},freq={};
+    datRows.forEach(function(d){var k=d.ref+'|'+d.side;cnt[k]=(cnt[k]||0)+1});
+    Object.keys(cnt).forEach(function(k){freq[cnt[k]]=(freq[cnt[k]]||0)+1});
+    var n=1,best=0;
+    Object.keys(freq).forEach(function(c){if(freq[c]>best){best=freq[c];n=+c}});
+    var sel=$('blk');sel.innerHTML='<option value="0">Tất cả block ('+n+' bản)</option>';
+    for(var i=1;i<=n;i++)sel.insertAdjacentHTML('beforeend','<option value="'+i+'">Chỉ block '+i+'</option>');
+    sel.disabled=false;
+    $('blkInfo').textContent='Phát hiện '+n+' block trong file .dat. Block được đánh số theo giá trị X (bỏ dấu âm), rồi đến Y. Mặt Top: bên trái là X nhỏ nhất. Mặt Bottom: bên trái là X lớn nhất.';
+  }
+  function assignBlocks(dirTop,dirBot){
+    if($('bmode').value==='board'){datRows.forEach(function(d){var m=String(d.board||'').match(/\d+/);d.block=m?parseInt(m[0],10):1});return}
+    var g={},sBot=$('sideBot').value.trim();
+    datRows.forEach(function(d){(g[d.ref+'|'+d.side]=g[d.ref+'|'+d.side]||[]).push(d)});
+    Object.keys(g).forEach(function(k){
+      var bottom=g[k][0].side===sBot;
+      var asc=bottom?dirBot==='right':dirTop==='left';
+      var fx=function(d){return Math.abs(parseFloat(d.x))};
+      g[k].sort(function(a,b){var dx=fx(a)-fx(b);if(Math.abs(dx)>1e-6)return asc?dx:-dx;return parseFloat(a.y)-parseFloat(b.y)});
+      g[k].forEach(function(d,i){d.block=i+1});
+    });
+  }
+
+  function csv(rows,cols){
+    return cols.join(',')+'\r\n'+rows.map(function(r){return cols.map(function(c){
+      var v=String(r[c]);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')}).join('\r\n')+'\r\n';
+  }
+  function save(name,text){
+    var a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/csv;charset=utf-8'}));
+    a.download=name;document.body.appendChild(a);a.click();a.remove();
+  }
+  function negX(v){var m=String(v).replace(/^[-+]/,'');return parseFloat(m)===0?m:'-'+m}
+  function blkTag(c){var v=$('blk').value;c=c||selectedPositions();return (c.length&&c.length<=3?'_'+c.join('+'):'_nhieu-nhom')+(v&&v!=='0'?'_block'+v:'')}
+  function baseName(){var n=$('nameBom').textContent.replace(/\.[^.]+$/,'');return n||'output'}
+
+  function splitRefs(rows,cRef){
+    var out=[];
+    rows.forEach(function(b){
+      var parts=String(b[cRef]===undefined?'':b[cRef]).trim().split(/[,;\s]+/).filter(Boolean);
+      if(parts.length<=1){out.push(b);return}
+      parts.forEach(function(p){var nb=Object.assign({},b);nb[cRef]=p;out.push(nb)});
+    });
+    return out;
+  }
+  $('dlSplit').addEventListener('click',function(){
+    var cRef=$('cRef').value.trim();
+    if(!bomRows||!bomRows.length||!(cRef in bomRows[0])){say('Không thấy cột “'+cRef+'” trong BOM.','err');return}
+    save(baseName()+'_tach_ref.csv',csv(splitRefs(bomRows,cRef),Object.keys(bomRows[0])));
+  });
+
+  $('go').addEventListener('click',function(){
+    var cRef=$('cRef').value.trim(),cPart=$('cPart').value.trim(),cPos=$('cPos').value.trim();
+    var chosen=selectedPositions(),re=null;
+    if(!chosen.length){say('Hãy chọn ít nhất một nhóm lắp (SMT, AI...).','err');return}
+    try{re=$('strip').value?new RegExp($('strip').value):null}catch(x){say('Biểu thức regex không hợp lệ.','err');return}
+    if(bomRows.length&&!(cRef in bomRows[0]&&cPart in bomRows[0])){
+      say('Không thấy cột “'+cRef+'” hoặc “'+cPart+'” trong BOM. Mở “Tùy chỉnh cột và bộ lọc” để nhập đúng tên cột.','err');return}
+    var header=bomRows.length?Object.keys(bomRows[0]):[];
+    var bomAll=splitRefs(bomRows,cRef);
+    var cAlt=$('cAlt').value.trim();
+    if(header.indexOf(cAlt)<0&&/^[A-Za-z]{1,2}$/.test(cAlt)){
+      var ci=0;cAlt.toUpperCase().split('').forEach(function(ch){ci=ci*26+ch.charCodeAt(0)-64});
+      if(ci-1<header.length)cAlt=header[ci-1];
+    }
+    datRows.forEach(function(d){if(d.side0!==undefined)d.side=d.side0});
+    if(datRows.some(function(d){return d.sideKnown===false})){
+      var upg=chosen.map(function(x){return x.toUpperCase()}),best={};
+      bomAll.forEach(function(b){
+        var ref=String(b[cRef]).trim();if(!ref||'#*'.indexOf(ref.charAt(0))>=0)return;
+        var pos=cPos in b?String(b[cPos]).trim().toUpperCase():'';
+        if(!upg.some(function(k){return pos.indexOf(k)===0}))return;
+        var av=String(b[cAlt]===undefined?'':b[cAlt]).toLowerCase();
+        var rank=av.indexOf('main')>=0?0:(av.indexOf('sub')>=0?2:1);
+        if(!best[ref]||rank<best[ref].rank)best[ref]={rank:rank,pos:pos};
+      });
+      datRows.forEach(function(d){
+        if(d.sideKnown!==false||!best[d.ref])return;
+        var p=best[d.ref].pos,last=p.charAt(p.length-1);
+        if(p.length>=3&&last==='A')d.side=$('sideTop').value.trim();
+        else if(p.length>=3&&last==='B')d.side=$('sideBot').value.trim();
+        else if(p.indexOf('AI')===0)d.side=$('sideTop').value.trim();
+        else if(p.indexOf('SMT')===0)d.side=$('sideBot').value.trim();
+      });
+    }
+    assignBlocks($('dirTop').value,$('dirBot').value);
+    var pick=parseInt($('blk').value,10)||0;
+    var datUse=pick?datRows.filter(function(d){return d.block===pick}):datRows;
+    var sTop=$('sideTop').value.trim(),sBot=$('sideBot').value.trim();
+    var cols=['ref','x','y','r','part'];
+    var uniq=function(a){var o={};a.forEach(function(r){o[r.ref]=1});return Object.keys(o).length};
+
+    function build(grp){
+      var up=grp.map(function(x){return x.toUpperCase()});
+      var cand={},bomRefs={},notes=[],map={},mapPos={},others={};
+      bomAll.forEach(function(b){
+        var ref=String(b[cRef]).trim(); if(!ref||'#*'.indexOf(ref.charAt(0))>=0)return;
+        bomRefs[ref]=1;
+        var pos=cPos in b?String(b[cPos]).trim().toUpperCase():'';
+        if(!up.some(function(k){return pos.indexOf(k)===0}))return;
+        var part=String(b[cPart]).trim(); if(re)part=part.replace(re,'');
+        var av=String(b[cAlt]===undefined?'':b[cAlt]).toLowerCase();
+        var rank=av.indexOf('main')>=0?0:(av.indexOf('sub')>=0?2:1);
+        (cand[ref]=cand[ref]||[]).push({rank:rank,order:(cand[ref]||[]).length,part:part,pos:pos});
+      });
+      Object.keys(cand).forEach(function(ref){
+        var l=cand[ref].sort(function(a,b){return a.rank-b.rank||a.order-b.order});
+        map[ref]=l[0].part;mapPos[ref]=l[0].pos;
+        if(l.length>1){
+          var ties=l.filter(function(x){return x.rank===l[0].rank}).length;
+          if(l[0].rank!==0||ties>1)notes.push(ref+' có '+l.length+' mã, không xác định được Main duy nhất → lấy '+l[0].part);
+        }
+      });
+      var top=[],bot=[],skip=[];
+      var unl=$('unl').checked,uf=null;
+      try{uf=new RegExp($('unlf').value)}catch(x){uf=new RegExp('')}
+      datUse.forEach(function(d){
+        var part=map[d.ref];
+        if(part===undefined&&unl&&!bomRefs[d.ref]&&uf.test(d.part||''))part=d.part||'(không có mã)';
+        if(part===undefined){
+          skip.push({ref:d.ref,side:d.side,x:d.x,y:d.y,r:d.r,reason:bomRefs[d.ref]?'không thuộc nhóm đã chọn':'không có trong BOM'});return}
+        var row={ref:d.ref,x:d.x,y:d.y,r:d.r,part:part};
+        if(d.side===sTop)top.push(row);else if(d.side===sBot){if($('negBot').checked)row.x=negX(d.x);bot.push(row)}
+        else if(d.side==='?'){
+          var p=mapPos[d.ref]||'',key=null;
+          up.forEach(function(k){if(key===null&&p.indexOf(k)===0)key=k});
+          key=key||p||'chua-ro-mat';
+          (others[key]=others[key]||[]).push(row);
+        }
+        else skip.push({ref:d.ref,side:d.side,x:d.x,y:d.y,r:d.r,reason:'mã mặt lạ'});
+      });
+      var datRefs={};datUse.forEach(function(d){datRefs[d.ref]=1});
+      return {grp:grp,top:top,bot:bot,skip:skip,notes:notes,others:others,
+              missing:Object.keys(map).filter(function(r){return !datRefs[r]})};
+    }
+
+    var sep=false;
+    var res=(sep?chosen.map(function(c){return [c]}):[chosen]).map(build);
+    if(sep)res=res.filter(function(r){return r.top.length||r.bot.length});
+    result=res.map(function(r){return {grp:r.grp,top:csv(r.top,cols),bot:csv(r.bot,cols),skip:csv(r.skip,['ref','side','x','y','r','reason']),
+      hasTop:!!r.top.length,hasBot:!!r.bot.length,hasSkip:!!r.skip.length&&!sep,
+      others:Object.keys(r.others).map(function(k){return {key:k,csv:csv(r.others[k],cols)}}),hasOther:Object.keys(r.others).length>0}});
+    var h='';
+    if(!res.length)h='<section><p class="msg">Không có ref nào của các nhóm đã chọn có tọa độ trong file .dat.</p></section>';
+    res.forEach(function(r){
+      var skipRefs={};r.skip.forEach(function(s){skipRefs[s.ref]=1});
+      h+='<section><h2>Kết quả'+(pick?' (block '+pick+')':' (tất cả block)')+' · nhóm: '+r.grp.join(', ')+'</h2><table><tr><th>File</th><th class="n">Dòng</th><th class="n">Ref</th></tr>'
+        +'<tr><td>Top</td><td class="n">'+r.top.length+'</td><td class="n">'+uniq(r.top)+'</td></tr>'
+        +'<tr><td>Bottom</td><td class="n">'+r.bot.length+'</td><td class="n">'+uniq(r.bot)+'</td></tr>'
+        +Object.keys(r.others).map(function(k){return '<tr><td>Chưa rõ mặt - nhóm '+k+' (tọa độ để nguyên)</td><td class="n">'+r.others[k].length+'</td><td class="n">'+uniq(r.others[k])+'</td></tr>'}).join('')
+        +(sep?'':'<tr><td>Bị loại (tag, test point, không trong BOM...)</td><td class="n">'+r.skip.length+'</td><td class="n">'+Object.keys(skipRefs).length+'</td></tr>')+'</table></section>';
+      if(!$('unl').checked){
+        [['01','Top'],['02','Bottom']].forEach(function(sd){
+          var n=r.skip.filter(function(s){return s.side===sd[0]&&s.reason==='không có trong BOM'}).length;
+          if(n)h+='<section><p class="msg">Gợi ý: mặt '+sd[1]+' có '+n+' dòng trong file tọa độ nhưng ref không có trong BOM nên bị bỏ. Tick “Lấy cả ref không có trong BOM” nếu muốn lấy chúng.</p></section>';
+        });
+      }
+      if(r.missing.length)h+='<section><h2 class="msg">Có trong BOM nhưng không có tọa độ ('+r.grp.join(', ')+')</h2><p class="wrap"><code>'+r.missing.join(', ')+'</code></p></section>';
+      if(r.notes.length)h+='<section><h2 class="msg">Lưu ý về mã Main/Sub ('+r.grp.join(', ')+')</h2><p class="wrap"><code>'+r.notes.join('<br>')+'</code></p></section>';
+    });
+    $('out').innerHTML=h;
+    $('dlTop').disabled=!result.some(function(r){return r.hasTop});
+    $('dlBot').disabled=!result.some(function(r){return r.hasBot});
+    $('dlSkip').disabled=!result.some(function(r){return r.hasSkip});
+    $('dlOther').disabled=!result.some(function(r){return r.hasOther});
+  });
+  $('dlOther').addEventListener('click',function(){
+    var v=$('blk').value,bt=(v&&v!=='0')?'_block'+v:'',i=0;
+    result.forEach(function(r){r.others.forEach(function(o){
+      setTimeout(function(){save(baseName()+'_'+o.key+bt+'.csv',o.csv)},(i++)*350);
+    })});
+  });
+  function saveAll(key,flag,suffix){
+    result.filter(function(r){return r[flag]}).forEach(function(r,i){
+      setTimeout(function(){save(baseName()+blkTag(r.grp)+suffix,r[key])},i*350);
+    });
+  }
+  $('dlTop').addEventListener('click',function(){saveAll('top','hasTop','_top.csv')});
+  $('dlBot').addEventListener('click',function(){saveAll('bot','hasBot','_bottom.csv')});
+  $('dlSkip').addEventListener('click',function(){saveAll('skip','hasSkip','_skipped.csv')});
+})();
+</script>
+</body>
+</html>
